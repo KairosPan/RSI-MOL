@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import signal
@@ -25,6 +26,7 @@ MODELS = "bace1-models-d226ad1912ed"
 FILES = ("candidate.yaml", "candidate_model_0.cif", "affinity_candidate.json")
 IPC_ERROR = b"af_unix path too long"
 ORIGINAL_RUNNER = "dccb9593e07be1954e992dd24cbdcbcf8c428baff7d5484d9fb63640373a281a"
+IPC_REPAIR_RUNNER = "e05139943f481de83be8d9924190be5a85efdc60cb3d5d8f61c40d0551d5358a"
 
 
 def sha(path):
@@ -79,8 +81,9 @@ def bootstrap(args):
         digest, name = line.split("  ", 1)
         if name.startswith("input/") and sha(root / name) != digest:
             raise ValueError("Frozen input differs: " + name)
-    if not (args.qc_only or args.preflight) and (not os.environ.get("SLURM_JOB_ID") or os.environ.get("SLURM_JOB_PARTITION") != "b200-mig90"):
-        raise ValueError("Requires an active b200-mig90 allocation")
+    partition = "dgx-b200" if args.full_b200 else "b200-mig90"
+    if not (args.qc_only or args.preflight) and (not os.environ.get("SLURM_JOB_ID") or os.environ.get("SLURM_JOB_PARTITION") != partition):
+        raise ValueError(f"Requires an active {partition} allocation")
     if args.output == root or any(p == args.output or p in args.output.parents
                                    for p in (root / "cache", root / "input", root / "runs" / PILOT)):
         raise ValueError("Output overlaps frozen source data")
@@ -99,6 +102,60 @@ def bootstrap(args):
                    OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
         env.update(TMPDIR="/tmp", TMP="/tmp", TEMP="/tmp")
         os.execve(str(python), [str(python), "-u", str(Path(__file__).resolve()), *sys.argv[1:]], env)
+
+
+def verify_model_cache(cache, judge):
+    judge.frozen.verify(cache, judge.MODELS)
+    dictionary = cache / "mols"
+    if ((dictionary / ".rsi-verified-sha256").read_text().strip() != judge.MODELS["mols.tar"]
+            or not all((dictionary / f"{aa}.pkl").is_file() for aa in ("ALA", "ASP"))):
+        raise ValueError("Verified molecule dictionary has not been prepared")
+
+
+def full_device_record(prop, cuda_uuid, smi_line):
+    b200 = r"(?:NVIDIA\s+)?B200(?:[- ](?:SXM\d+|180GB|HBM3E))*"
+    # The CUDA driver resolves ordinal zero after Slurm remapping. Physical GPU indices can differ.
+    uuid = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+    if not re.fullmatch(uuid, cuda_uuid, re.I):
+        raise ValueError("CUDA driver returned an invalid GPU UUID")
+    if re.fullmatch(r"(?:GPU-)?" + uuid, str(getattr(prop, "uuid", "")), re.I):
+        if str(prop.uuid).lower().removeprefix("gpu-") != cuda_uuid.lower():
+            raise ValueError("PyTorch and the CUDA driver identify different physical GPUs")
+    name, parent, driver, mig, physical_mib = [s.strip() for s in smi_line.strip().split(",")]
+    if (not re.fullmatch(b200, name, re.I) or not re.fullmatch(b200, prop.name.strip(), re.I)
+            or parent.lower() != "gpu-" + cuda_uuid.lower() or mig.lower() != "disabled"
+            or [prop.major, prop.minor] != [10, 0] or prop.multi_processor_count <= 0
+            or not 170000 <= prop.total_memory / 1024**2 <= 195000
+            or not 170000 <= float(physical_mib) <= 195000):
+        raise ValueError(f"Expected a full B200 with disabled MIG: {prop.name}, {smi_line.strip()}")
+    return {"gpu": prop.name, "gpu_family": "B200", "gpu_uuid": parent, "driver": driver,
+            "mig_mode": mig, "mig_profile": None, "slurm_partition": "dgx-b200", "sm_count": prop.multi_processor_count,
+            "compute_capability": [prop.major, prop.minor], "gpu_memory_bytes": prop.total_memory,
+            "nvidia_smi_memory_mib": int(physical_mib)}
+
+
+def verify_full_environment(cache, judge, torch):
+    from importlib.metadata import version
+
+    if os.environ["SLURM_JOB_PARTITION"] != "dgx-b200" or torch.cuda.device_count() != 1:
+        raise ValueError("Expected exactly one visible CUDA device on dgx-b200")
+    verify_model_cache(cache, judge)
+    lock = read(judge.LOCK_FILE)
+    env = {"versions": {pkg: version(pkg) for pkg in lock["packages"]}, "python": platform.python_version(),
+           "architecture": platform.machine(), "libc": list(platform.libc_ver()), "system": platform.system(),
+           "torch_build": str(torch.__version__), "torch_cuda": torch.version.cuda}
+    if (env["system"] != "Linux" or env["versions"] != lock["packages"]
+            or any(env[key] != lock[key] for key in ("python", "architecture", "torch_build", "torch_cuda"))
+            or "sm_100" not in torch.cuda.get_arch_list()):
+        raise ValueError("Frozen software, CUDA, or native SM100 PyTorch build differs")
+    cuda_uuid = judge.cuda_instance_uuid()
+    smi = subprocess.check_output(["nvidia-smi", "--id=GPU-" + cuda_uuid,
+        "--query-gpu=name,uuid,driver_version,mig.mode.current,memory.total", "--format=csv,noheader,nounits"], text=True)
+    env.update(full_device_record(torch.cuda.get_device_properties(0), cuda_uuid, smi))
+    if (torch.ones(1, device="cuda") + 1).item() != 2:
+        raise ValueError("Native SM100 CUDA test failed")
+    print(f"Full B200 verified: {env['gpu_uuid']}, MIG {env['mig_mode']}, {env['nvidia_smi_memory_mib']} MiB", flush=True)
+    return env
 
 
 def read_probe_fd(wrapped):
@@ -231,7 +288,7 @@ def check_prediction(args, folder, blind_id, stop=None):
 def finish_cpu_qc(args):
     manifest = read(args.output / "manifest.json")
     if (manifest["panel_sha256"] != sha(args.panel)
-            or manifest["runner_sha256"] not in (sha(Path(__file__)), ORIGINAL_RUNNER)):
+            or manifest["runner_sha256"] not in (sha(Path(__file__)), IPC_REPAIR_RUNNER, ORIGINAL_RUNNER)):
         raise ValueError("Calibration runner or panel differs from the original")
     for row in load_panel(args.panel):
         for mode in ("default", "potentials"):
@@ -317,6 +374,7 @@ def run(args, ipc):
     rows = load_panel(args.panel)
     frozen = judge.frozen
     pool = frozen.load_pool(assets / "pilot_batch_01.csv", "pilot")
+    models = args.judge / "cache" / MODELS
     if args.preflight:
         from rdkit import Chem
         pilot = verify_pilot(args.judge, judge, None, pool)
@@ -326,32 +384,44 @@ def run(args, ipc):
                 raise ValueError("Invalid panel SMILES: " + row["key"])
             if row["pilot_row"]:
                 copy_pilot(args, frozen, pilot, pool, lines, row, verify_only=True)
-        print(f"CPU preflight passed: {len(rows)} rows, {sum(bool(r['pilot_row']) for r in rows)} archive defaults, panel {sha(args.panel)}", flush=True)
+        historical_keys = [r["key"] for r in rows if r["pilot_row"]]
+        if args.full_b200:
+            verify_model_cache(models, judge)
+            print(f"Full B200 CPU preflight passed: {len(rows)} rows, {2 * len(rows)} fresh arms, no reused defaults, "
+                  f"archive identities verified {historical_keys}, ordered panel {[r['key'] for r in rows]}, "
+                  f"panel {sha(args.panel)}", flush=True)
+        else:
+            print(f"CPU preflight passed: {len(rows)} rows, {len(historical_keys)} archive defaults, panel {sha(args.panel)}", flush=True)
         return 0
     import torch
-    models = args.judge / "cache" / MODELS
-    env = judge.verify_environment(SimpleNamespace(assets=assets, helpers=assets, cache=models))
+    env = (verify_full_environment(models, judge, torch) if args.full_b200
+           else judge.verify_environment(SimpleNamespace(assets=assets, helpers=assets, cache=models)))
     # Boltz may write additional files in its cache. Only expose verified dependencies by links.
     cache = args.output / ".work/model-cache"
     cache.mkdir()
     for name in (*judge.MODELS, "mols"):
         (cache / name).symlink_to(models / name, target_is_directory=name == "mols")
-    pilot = verify_pilot(args.judge, judge, env, pool) if any(r["pilot_row"] for r in rows) else None
+    pilot = verify_pilot(args.judge, judge, None if args.full_b200 else env, pool) if any(r["pilot_row"] for r in rows) else None
     lines = (pilot / "receipts.jsonl").read_text(encoding="utf-8").splitlines() if pilot else []
     shutil.copyfile(args.panel, args.output / "panel.csv")
-    write(args.output / "manifest.json", {"source_run": PILOT, "environment": env, "panel_sha256": sha(args.panel),
-          "runner_sha256": sha(Path(__file__)), "pilot_manifest_sha256": sha(pilot / "manifest.json") if pilot else None,
-          "options": frozen.OPTIONS, "jobs": args.jobs, "slurm_job_id": os.environ["SLURM_JOB_ID"], "ipc_preflight": ipc})
     tasks = []
     for row in rows:
+        modes = ["default", "potentials"]
         if row["pilot_row"]:
-            copy_pilot(args, frozen, pilot, pool, lines, row)
-            modes = ["potentials"]
+            copy_pilot(args, frozen, pilot, pool, lines, row, verify_only=args.full_b200)
+            if not args.full_b200:
+                modes = ["potentials"]
             blind_id = pool[row["pilot_row"] - 1]["blind_id"]
         else:
-            modes = ["default", "potentials"]
             blind_id = row["key"]
         tasks.extend((row, mode, blind_id) for mode in modes)
+    write(args.output / "manifest.json", {"source_run": None if args.full_b200 else PILOT,
+          "archive_identity_run": PILOT if pilot else None, "pilot_defaults_reused": not args.full_b200,
+          "environment": env, "panel_sha256": sha(args.panel), "runner_sha256": sha(Path(__file__)),
+          "pilot_manifest_sha256": sha(pilot / "manifest.json") if pilot else None,
+          "options": frozen.OPTIONS, "jobs": args.jobs, "slurm_job_id": os.environ["SLURM_JOB_ID"], "ipc_preflight": ipc,
+          "planned_new_arms": len(tasks), "arm_priority": [{"key": row["key"], "mode": mode} for row, mode, _ in tasks]})
+    print(f"Planned {len(tasks)} new arms. Hardware: {env['gpu']}. Maximum concurrency: {args.jobs}.", flush=True)
 
     # The pilot established two concurrent single-molecule processes on this slice.
     # Admit additional work only after that pair has had time to allocate memory.
@@ -387,11 +457,16 @@ def main():
     parser.add_argument("--judge", type=Path, required=True)
     parser.add_argument("--panel", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--jobs", type=int, choices=(1, 2, 3), default=3)
+    parser.add_argument("--jobs", type=int, choices=(1, 2, 3, 4), default=None)
+    parser.add_argument("--full-b200", action="store_true", help="Run both modes afresh on one unpartitioned Betty B200.")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--qc-only", action="store_true", help="Finish interrupted QC on already saved predictions using CPU.")
     modes.add_argument("--preflight", action="store_true", help="Validate the panel and original pilot evidence on CPU without writing output.")
     args = parser.parse_args()
+    if args.jobs is None:
+        args.jobs = 4 if args.full_b200 else 3
+    if args.jobs == 4 and not args.full_b200:
+        parser.error("Four workers require --full-b200")
     for name in ("judge", "panel", "output"):
         setattr(args, name, getattr(args, name).resolve())
     os.umask(0o077)

@@ -49,7 +49,7 @@ def boolean(value):
     return value
 
 
-def inspect_mode(folder, row, expected_options, ended):
+def inspect_mode(folder, row, expected_options, ended, recompute_job):
     receipt_file = folder / "receipt.json"
     failure_file = folder / "failure.json"
     if failure_file.exists():
@@ -79,12 +79,14 @@ def inspect_mode(folder, row, expected_options, ended):
     provenance = read_json(folder / "provenance.json")
     if read_json(folder / "qc" / "receipt.json") != receipt or provenance["blind_id"] != ident:
         raise ValueError("QC receipt or provenance ID disagrees with published receipt")
-    reused = bool(row["pilot_row"]) and folder.name == "default"
+    reused = recompute_job is None and bool(row["pilot_row"]) and folder.name == "default"
     if reused:
         if provenance["source"] != "pilot" or provenance["pilot_row"] != int(row["pilot_row"]):
             raise ValueError("pilot row or provenance source differs from panel")
     elif provenance["source"] != "calibration" or provenance["mode"] != folder.name:
         raise ValueError("calibration provenance mode or source differs from panel")
+    if recompute_job is not None and provenance.get("job_id") != recompute_job:
+        raise ValueError("recomputed prediction job ID differs from the run manifest")
     options = provenance["options"]
     if expected_options is not None:
         wanted = [*expected_options, *(["--use_potentials"] if folder.name == "potentials" else [])]
@@ -179,7 +181,7 @@ def matched_counts(rows, field):
                 exact_95pct_ci_share=([1 - upper_limit(down, n), upper_limit(up, n)] if n else None))
 
 
-def observations(panel, root, expected_options, ended):
+def observations(panel, root, expected_options, ended, recompute_job):
     rows = []
     for compound in panel:
         key = compound["key"]
@@ -188,7 +190,7 @@ def observations(panel, root, expected_options, ended):
                "known_sub100_nm": measured < 100 if measured is not None else None}
         for mode in MODES:
             try:
-                mode_data = inspect_mode(root / key / mode, compound, expected_options, ended)
+                mode_data = inspect_mode(root / key / mode, compound, expected_options, ended, recompute_job)
             except (KeyError, ValueError, OSError, TypeError, AttributeError) as exc:
                 mode_data = {"state": "invalid_evidence", "detail": str(exc)}
             row.update({f"{mode}_{field}": mode_data.get(field) for field in MODE_FIELDS})
@@ -256,9 +258,23 @@ def main():
     manifest = read_json(manifest_path) if manifest_path.is_file() else None
     if manifest is not None and manifest["panel_sha256"] != panel_digest:
         parser.error("panel digest differs from the run manifest")
-    rows = observations(read_panel(args.panel), args.run_root, manifest["options"] if manifest else None, ended)
+    pilot_defaults_reused = manifest.get("pilot_defaults_reused", True) if manifest else True
+    if type(pilot_defaults_reused) is not bool:
+        parser.error("manifest pilot_defaults_reused must be a boolean")
+    recompute_job = None
+    if not pilot_defaults_reused:
+        recompute_job = manifest.get("slurm_job_id")
+        if not isinstance(recompute_job, str) or not recompute_job.strip():
+            parser.error("recomputed predictions require a Slurm job ID in the run manifest")
+        options = manifest.get("options")
+        if (not isinstance(options, list) or not options or not all(isinstance(v, str) for v in options)
+                or "--use_potentials" in options):
+            parser.error("recomputed predictions require the default options in the run manifest")
+    rows = observations(read_panel(args.panel), args.run_root, manifest["options"] if manifest else None,
+                        ended, recompute_job)
     result = summary(rows)
-    result.update(panel_sha256=panel_digest, run_ended=ended,
+    result.update(panel_sha256=panel_digest, run_ended=ended, pilot_defaults_reused=pilot_defaults_reused,
+                  recompute_slurm_job_id=recompute_job,
                   run_manifest_sha256=sha256(manifest_path.read_bytes()).hexdigest() if manifest else None)
     output = args.output_dir or args.run_root / "report"
     output.mkdir(parents=True, exist_ok=True)

@@ -49,6 +49,25 @@ After the job ends, finish interrupted QC on saved predictions with
 `python3 -B run.py --judge JUDGE --panel PANEL --output NEW --qc-only`.
 Then run `python3 -B report.py --panel PANEL --run-root NEW --run-ended`.
 
+## Ten remaining pairs on a full B200
+
+The independent Colab T4 run completed AZD3293 and pilot rows 42 and 80.
+The full-B200 follow-up uses the other ten rows in their original order. Its
+private panel SHA-256 is
+`4b7e171641368da055109f28bfcdb7936fe57af422c5742856a71035b19b257b`.
+The full GPU produces both arms of every pair, including the five pilots with
+an archived MIG90 default. This requires twenty new predictions and preserves
+the same seed, weights, rank and molecular gates. Report the full-B200 and T4
+strata separately. These calibration cases do not enter the pilot hit rate.
+
+The full-B200 allocation has a 29-minute limit. Its runner checks the short
+node-local socket path before inference. Run the CPU preflight with
+`python3 -B run.py --full-b200 --judge JUDGE --panel PANEL --output NEW --preflight`.
+Submit `full_b200.sbatch JUDGE PANEL NEW` in the private staged directory.
+For CPU closeout, submit `finish.sbatch GPU_JOB JUDGE PANEL NEW` with an
+`afterany:GPU_JOB` dependency. Keep the original pilot's evidence and its
+0/100 decision with its registered judge.
+
 ## Sources
 
 - [AZD3293 human BACE1 measurement, Table 1](https://doi.org/10.3233/JAD-150834)
