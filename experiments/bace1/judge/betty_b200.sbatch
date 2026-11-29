@@ -4,8 +4,8 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --gpus=1
-#SBATCH --cpus-per-task=10
-#SBATCH --mem=64G
+#SBATCH --cpus-per-task=14
+#SBATCH --mem=112G
 #SBATCH --time=06:00:00
 #SBATCH --output=betty-%j.log
 

@@ -1,0 +1,7 @@
+key,smiles,pilot_row,role,ic50_nm,source,inchikey
+AZD3293,CC#Cc1cncc(-c2ccc3c(c2)[C@@]2(N=C(C)C(N)=N2)[C@]2(CC[C@H](OC)CC2)C3)c1,,positive_control,0.6,https://doi.org/10.3233/JAD-150834,WKDNQONLGXOZRG-HRNNMHKYSA-N
+CHEMBL3897786,CO[C@H]1CC[C@]2(CC1)Cc1ccc(-c3cccc(F)c3F)cc1[C@@]21N=C(C)C(N)=N1,,assay_ladder,19.8,https://www.ebi.ac.uk/chembl/api/data/activity/17653049.json,QUDGAPHVUAEHFA-DPSWKAHMSA-N
+0KQ,[H]/N=C/1\N[C@@](C(=O)N1C)(c2cccc(c2)c3cc(cnc3)Cl)C4CC4,,crystal_control,,https://www.rcsb.org/ligand/0KQ,SZDQNTKTWBPIBH-GOSISDBHSA-N
+CHEMBL4112515,CO[C@H]1CC[C@]2(CC1)Cc1ccc(Br)cc1[C@@]21N=C(C)C(N)=N1,,assay_ladder,163,https://www.ebi.ac.uk/chembl/api/data/activity/17601963.json,NYMXIKPEDWDOQL-WBAXXEDZSA-N
+CHEMBL4111546,COc1cc(C#N)cc(-c2ccc3c(c2)[C@]2(N=C(C)C(N)=N2)[C@]2(CC[C@H](OC)CC2)C3)c1,,assay_ladder,5870,https://www.ebi.ac.uk/chembl/api/data/activity/17653038.json,SKNSXIIPICYXKY-LPPUWEFUSA-N
+CHEMBL3653704,CC1=N[C@]2(C[C@H]([C@H]3CCCOC3)Oc3ccc(-c4cccc(Cl)c4)cc32)N=C1N,,assay_ladder,803,https://www.ebi.ac.uk/chembl/api/data/activity/17652983.json,MWVBEWBNSOHPSD-AMHTUMDSSA-N
