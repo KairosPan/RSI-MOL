@@ -1,0 +1,46 @@
+{
+  "scope": "BACE1 4DJX frozen L4 launch derived from the A100 baseline",
+  "status": "not_launched",
+  "gpu_profile": {
+    "family": "L4",
+    "compute_capability": [
+      8,
+      9
+    ],
+    "minimum_memory_mib": 22000
+  },
+  "base_notebook_sha256": "3b491cc07ca4f4dcf245babe177abb4813e6e15ed9bda018c2f2a3ccbf029ee2",
+  "base_payload_sha256": "919763648d28ddbbaeba42b33195975bfdfac856bd956f770c7d22ce46f5d12a",
+  "notebook_sha256": "19662f8b9fb681f1a6d7601d10032fc1c93f0618c79ea3e748b704fb2f8c64a2",
+  "launcher_sha256": "6564fa64b3ad5aadda61dabef54fd39f502ebfb9495a0e04bf7b971ca2c3a1a7",
+  "bundle_sha256": {
+    "bace1-linux-runtime.tar.gz": "b8f840d8035d890094eda02a31f0273c03272ccabc31bbb2e4f22d07a1825d30",
+    "bace1-models.tar": "d226ad1912eda64603dd1687af73f7507af27c9b70da183f7f94b5ded73bcd2c",
+    "bace1-judge-l4-payload.zip": "3e464b642a87097fa67d7877c24640168e433d2a62a38cb372240f2862641958"
+  },
+  "bundle_bytes": {
+    "bace1-linux-runtime.tar.gz": 4265550768,
+    "bace1-models.tar": 6204375040,
+    "bace1-judge-l4-payload.zip": 1214175
+  },
+  "payload_manifest": {
+    "files": {
+      "0kq.yaml": "52535fbe73aa943964dad0074b7929e4e150b5554224a2f3418aab84f5582720",
+      "0kq_crystal_qc.json": "d1fb5aa00004223a2419c4e928bb4ed8ddcd5332fb325153d2465d7754f1d25b",
+      "A.csv": "255aa930adbf709ebba48b086c5e84a9a50044af432ddabdde32d503e4958235",
+      "check_pilot.py": "fb5c3ff6704ad653166d18e04da57c51c4d403f36b0ce3afb25d184145efda04",
+      "check_rank0.py": "81152a22b1a47c67620f16dda50f56822ed4e9dffd342f9208f8012a3cf6989e",
+      "colab_0kq_manifest.json": "22d705129b8f288ee37c41c9720fb38eb1c6111283df27ae924560dad9eff840",
+      "construct.fasta": "dab4f20c21faf3e2f4d64f957d4b9443bfe18cf2528a25236f95fa09c5c1a3a4",
+      "environment-lock-l4.json": "d055239bcc31953189c5f7dfb60130d0349ea607acadbaae94f078e2df565177",
+      "gpu_policy.py": "f0794895cc8b501244cb5f65473e4eb2db63169a29e2a903ff13672b53f78f22",
+      "merge_shards.py": "c8b96bda78adeebddf88bd5a84b8fdd80b31b9b4993185d5012fb5fb9e4b5a5d",
+      "pilot-preparation.json": "bdc563c9c577306f6bb5231c8ef2bc8ad33d20f3ef600716979a9af91fcdfdda",
+      "pilot_batch_01.csv": "cc03adb74765e5995c6fd4fdc1cfda7079f56d814b6fa04a2868b88bc66a8c13",
+      "roster.txt": "09c6dc6ee8258fe22bc84b21236a9bb9ff74c1b564b7e9f3219d1b5d4860a7aa",
+      "run_judge.py": "b0cfc94aa041db6b03dad8d7377fcdba3379231687bb67172842ac039c41f052",
+      "score_trace.py": "bf288940d0eb31538e9f7aef14d76ef0877dff863d25b520482d1d9fbc003c55",
+      "target_qc.json": "5b24a384da67959da127e575fb1c9f16b8844de2a2411473bcaa217756052f56"
+    }
+  }
+}

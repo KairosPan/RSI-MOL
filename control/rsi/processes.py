@@ -121,6 +121,7 @@ def kill_group(process):
             while True:
                 _query(handle, 1, ctypes.byref(accounting), ctypes.sizeof(accounting), None)
                 if not accounting.active_processes:
+                    process._rsi_cpu_seconds = sum(accounting.times[:2]) / 10_000_000
                     break
                 if time.monotonic() >= deadline:
                     raise OSError('Timed out waiting for Windows job termination')

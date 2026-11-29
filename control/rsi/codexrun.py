@@ -40,6 +40,7 @@ class CallResult:
     usage: dict | None          # the `usage` of the last turn.completed event; None when there was none
     last_message: str
     command: list[str]
+    cpu_seconds: float | None = None
 
 
 def _root(root: Path | None) -> Path:
@@ -140,7 +141,7 @@ def _read_events(path: Path) -> tuple[str | None, dict | None, bool]:
 
 def run_codex(*, home: Path, cwd: Path, prompt: str, config: dict, record_dir: Path, timeout: float,
               resume: str | None = None, schema: Path | None = None, on_start=None,
-              root: Path | None = None) -> CallResult:
+              root: Path | None = None, clean_session: bool = False) -> CallResult:
     """Run one `codex exec` (or `codex exec resume <thread>`) with the prompt on stdin and CODEX_HOME=home.
 
     When $RSI_TEST_MODEL_ENDPOINT is set the call goes to that scripted endpoint instead of a model.
@@ -151,7 +152,11 @@ def run_codex(*, home: Path, cwd: Path, prompt: str, config: dict, record_dir: P
     """
     home, cwd, record_dir = Path(home).resolve(), Path(cwd).resolve(), Path(record_dir).resolve()
     schema = Path(schema).resolve() if schema is not None else None
-    env = codex_environment(home, root=root)
+    env = codex_environment(home, secrets=not clean_session, root=root)
+    if clean_session:
+        if resume or 'RSI_TEST_MODEL_ENDPOINT' in os.environ:
+            raise Refused('An isolated experimental call requires a new session and an explicit inference provider.')
+        env = {key: value for key, value in env.items() if key.upper() not in PROXY_VARIABLES}
     try:
         program, unusable = codex_program(root), None
     except Refused as error:
@@ -168,7 +173,8 @@ def run_codex(*, home: Path, cwd: Path, prompt: str, config: dict, record_dir: P
     # --ignore-user-config skips only $CODEX_HOME/config.toml; --ignore-rules also skips the saved command rules
     # ($CODEX_HOME/rules/*.rules), where an `allow` rule the owner approved by hand could run a command unsandboxed.
     command = [program, '--no-daemon', 'exec', *(['resume'] if resume is not None else []),
-               '--skip-git-repo-check', '--json', '--ignore-user-config', '--ignore-rules', *render_flags(config),
+               '--skip-git-repo-check', '--json', '--ignore-user-config', '--ignore-rules',
+               *(['--ephemeral', '--strict-config'] if clean_session else []), *render_flags(config),
                *(['--output-schema', str(schema)] if schema is not None else []),
                '-o', str(last_message), *([resume] if resume is not None else []), '-']
 
@@ -219,4 +225,4 @@ def run_codex(*, home: Path, cwd: Path, prompt: str, config: dict, record_dir: P
     else:
         status = 'failed'
     text = last_message.read_text(encoding='utf-8', errors='replace') if last_message.is_file() else ''
-    return CallResult(status, exit_code, thread_id, usage, text, command)
+    return CallResult(status, exit_code, thread_id, usage, text, command, getattr(process, '_rsi_cpu_seconds', None))

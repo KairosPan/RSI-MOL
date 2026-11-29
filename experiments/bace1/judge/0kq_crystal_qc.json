@@ -1,0 +1,78 @@
+{
+  "scope": "crystallographic_4DJX_0KQ_and_regression_verification",
+  "receipt": {
+    "blind_id": "0KQ-native",
+    "affinity_pred_value": -1.92,
+    "affinity_probability_binary": 0.88,
+    "status": "正常"
+  },
+  "geometry_and_provenance": {
+    "versions": {
+      "boltz": "2.2.1",
+      "posebusters": "0.6.5",
+      "rdkit": "2025.3.6"
+    },
+    "source_sha256": {
+      "0kq.yaml": "52535fbe73aa943964dad0074b7929e4e150b5554224a2f3418aab84f5582720",
+      "0kq_model_0.cif": "f3f7eaa46dd166cab572ab0946cf7d1197f86c078484583f70820c10298111f4",
+      "affinity_0kq.json": "9a7960a566dd7283c53b2ad4e659f07d76cbcea6a4735c7f6239f4e04aa726a5"
+    },
+    "ligand_heavy_atoms": 24,
+    "receptor_heavy_atoms": 3060,
+    "asp93_asp289_dyad_min_angstrom": 2.662398542667871,
+    "min_protein_ligand_vdw_ratio": 0.8452058865612289,
+    "posebusters": {
+      "Sanitization": true,
+      "Bond lengths": true,
+      "Internal steric clash": true,
+      "Bond angles": true
+    },
+    "tetrahedral_centers": {
+      "C41": {
+        "template": "R",
+        "pose": "R"
+      }
+    },
+    "double_bonds": {},
+    "stereochemistry_preserved": true
+  },
+  "regressions": {
+    "inverted_tetrahedral": {
+      "passed": true,
+      "status": "结构异常告警",
+      "exit_code": 0,
+      "tetrahedral_centers": {
+        "C41": {
+          "template": "S",
+          "pose": "R"
+        }
+      }
+    },
+    "inverted_ez": {
+      "passed": true,
+      "status": "结构异常告警",
+      "exit_code": 0,
+      "double_bonds": {
+        "C13-C14": {
+          "template": "Bond_Trans",
+          "pose": "Bond_Cis"
+        }
+      }
+    },
+    "far_ligand": {
+      "passed": true,
+      "status": "结构异常告警",
+      "exit_code": 0
+    },
+    "missing_ligand_atom": {
+      "passed": true,
+      "status": "技术失败",
+      "exit_code": 2
+    },
+    "probability_out_of_range": {
+      "passed": true,
+      "status": "技术失败",
+      "exit_code": 2
+    }
+  }
+}

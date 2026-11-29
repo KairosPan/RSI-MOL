@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from rsi.paths import safe_id
+from rsi.paths import Refused, safe_id
 from rsi.processes import kill_group as _kill_group, start_group
 from rsi.settings import show
 from rsi.workspace import MAX_DEPTH, Lines, close, grant, kind, open_folder, open_unlocked
@@ -69,6 +69,9 @@ def load_task(tasks: Path, task_id: str) -> Task:
     """tasks/<task_id>/ as a Task; ValueError (in English) for a bad id, a missing task, an unknown or repeated
     heading, and naming the first of the four sections that is missing or empty."""
     safe_id(task_id, 'task id')
+    if task_id.casefold() == 'bace1-blind':
+        raise Refused('bace1-blind requires isolated per-pair workspaces. Use experiments/bace1/runner.py; '
+                      'the shared Lab, Meta and trial workspaces cannot start this task.')
     folder = Path(tasks) / task_id
     path = folder / TASK_FILE
     try:

@@ -1,0 +1,45 @@
+{
+  "scope": "Evaluator-only public reference 0KQ. Excluded from pilot and formal screening counts.",
+  "archive": "colab_0kq_inputs.zip",
+  "archive_bytes": 1178793,
+  "archive_sha256": "cf6aa00c0e305a8a1025cd842caeca994699ec2aa22b3a53b8625422e079f567",
+  "file_sha256": {
+    "0kq.yaml": "52535fbe73aa943964dad0074b7929e4e150b5554224a2f3418aab84f5582720",
+    "A.csv": "255aa930adbf709ebba48b086c5e84a9a50044af432ddabdde32d503e4958235"
+  },
+  "construct_sequence_sha256": {
+    "A": "d815f90ccc8d6546447dd25fa5d74bd91c652395d8578986deac80002f2866d3"
+  },
+  "msa_checks": {
+    "A": {
+      "query_residues": 390,
+      "rows_including_query": 10000,
+      "first_row_matches_fasta": true,
+      "projection_reference": {
+        "source": "https://openfold.s3.amazonaws.com/pdb/1w50_A/a3m/uniref90_hits.a3m",
+        "source_sha256": "5ddd461104356ee88076288f797d077eb4c5287af3376e70ddd6beb390e1156a",
+        "query_slice_1_based_inclusive": [
+          16,
+          405
+        ],
+        "rows_including_query_before_boltz_dedup": 10000,
+        "projected_sha256": "255aa930adbf709ebba48b086c5e84a9a50044af432ddabdde32d503e4958235"
+      }
+    }
+  },
+  "ligand": {
+    "ccd": "0KQ",
+    "inchikey": "SZDQNTKTWBPIBH-GOSISDBHSA-N",
+    "source": "https://www.rcsb.org/ligand/0KQ"
+  },
+  "construct": {
+    "pdb": "4DJX",
+    "A": "P56817 58-447",
+    "residues": 390,
+    "modification": "none",
+    "orthosteric_anchor": "A:93 ASP / A:289 ASP carboxylate (CG, OD1, OD2)",
+    "ligand_chain": "L",
+    "templates": false,
+    "pocket_constraint": false
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "scope": "BACE1 4DJX A100 offline launch package preparation",
+  "status": "not_launched",
+  "notebook_sha256": "3b491cc07ca4f4dcf245babe177abb4813e6e15ed9bda018c2f2a3ccbf029ee2",
+  "bundle_sha256": {
+    "bace1-linux-runtime.tar.gz": "b8f840d8035d890094eda02a31f0273c03272ccabc31bbb2e4f22d07a1825d30",
+    "bace1-models.tar": "d226ad1912eda64603dd1687af73f7507af27c9b70da183f7f94b5ded73bcd2c",
+    "bace1-judge-payload.zip": "919763648d28ddbbaeba42b33195975bfdfac856bd956f770c7d22ce46f5d12a"
+  },
+  "bundle_bytes": {
+    "bace1-linux-runtime.tar.gz": 4265550768,
+    "bace1-models.tar": 6204375040,
+    "bace1-judge-payload.zip": 1213294
+  },
+  "payload_manifest": {
+    "scope": "private BACE1 evaluator payload",
+    "files": {
+      "0kq.yaml": "52535fbe73aa943964dad0074b7929e4e150b5554224a2f3418aab84f5582720",
+      "0kq_crystal_qc.json": "d1fb5aa00004223a2419c4e928bb4ed8ddcd5332fb325153d2465d7754f1d25b",
+      "A.csv": "255aa930adbf709ebba48b086c5e84a9a50044af432ddabdde32d503e4958235",
+      "check_pilot.py": "fb5c3ff6704ad653166d18e04da57c51c4d403f36b0ce3afb25d184145efda04",
+      "check_rank0.py": "81152a22b1a47c67620f16dda50f56822ed4e9dffd342f9208f8012a3cf6989e",
+      "colab_0kq_manifest.json": "22d705129b8f288ee37c41c9720fb38eb1c6111283df27ae924560dad9eff840",
+      "construct.fasta": "dab4f20c21faf3e2f4d64f957d4b9443bfe18cf2528a25236f95fa09c5c1a3a4",
+      "environment-lock.json": "4b92e5913728f8f0901158135bc552e4bb98181e53601724a145c91b23eed33f",
+      "merge_shards.py": "52721c5bbcb9433816f532d0353aa96c9099114d7d57312ef2e2f8d29921b063",
+      "pilot-preparation.json": "bdc563c9c577306f6bb5231c8ef2bc8ad33d20f3ef600716979a9af91fcdfdda",
+      "pilot_batch_01.csv": "cc03adb74765e5995c6fd4fdc1cfda7079f56d814b6fa04a2868b88bc66a8c13",
+      "roster.txt": "09c6dc6ee8258fe22bc84b21236a9bb9ff74c1b564b7e9f3219d1b5d4860a7aa",
+      "run_judge.py": "f09aad0c31626fdda245011bff47e7dc08d84ccd4d066b6fa71ad84d1a5b613b",
+      "score_trace.py": "bf288940d0eb31538e9f7aef14d76ef0877dff863d25b520482d1d9fbc003c55",
+      "target_qc.json": "5b24a384da67959da127e575fb1c9f16b8844de2a2411473bcaa217756052f56"
+    }
+  }
+}

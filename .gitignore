@@ -15,4 +15,6 @@
 __pycache__/
 /staging/
 /sealed/
+# The generated evaluator notebook embeds the private pilot pool.
+/experiments/bace1/judge/bace1_l4_judge.ipynb
 /.sealed-*

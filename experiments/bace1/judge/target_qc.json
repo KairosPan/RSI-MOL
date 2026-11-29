@@ -1,0 +1,62 @@
+{
+  "source_pdb_id": "4DJX",
+  "resolution_angstrom": 1.5,
+  "source_mmcif_sha256": "96762fb4ade6975cd18449f12d0e608fc061d1fe9c3a5a80d65417aea7643320",
+  "reference_ligand": {
+    "ccd": "0KQ",
+    "inchikey": "SZDQNTKTWBPIBH-GOSISDBHSA-N",
+    "author_chain": "A",
+    "author_residue": 501,
+    "heavy_atoms": 24
+  },
+  "orthosteric_anchor": {
+    "chain": "A",
+    "residues_uniprot": [
+      93,
+      289
+    ],
+    "residues_mature_bace1": [
+      32,
+      228
+    ],
+    "atoms": [
+      "CG",
+      "OD1",
+      "OD2"
+    ],
+    "threshold_angstrom": 4.5,
+    "cocrystal_0kq_min_angstrom": 2.662
+  },
+  "center_method": "unweighted mean of deposited heavy-atom coordinates, model 1",
+  "center_angstrom": [
+    24.575,
+    10.752,
+    21.716
+  ],
+  "box_size_angstrom": [
+    22,
+    22,
+    22
+  ],
+  "receptor_coordinates": {
+    "A": {
+      "uniprot": "P56817",
+      "uniprot_range_inclusive": [
+        58,
+        447
+      ],
+      "coordinate_residues": 390,
+      "unresolved_residue_numbers": [],
+      "heavy_atoms": 3060
+    }
+  },
+  "modification": "none (unmodified wild-type P56817)",
+  "excluded": "chain B crystallographic copy, terminal unmodeled extensions (41-57, 448-454), 0KQ, tartrate buffer TLA, water and nonprotein components",
+  "optional_pdbqt": {
+    "file": "4DJX_A.pdbqt",
+    "generator": "Meeko 0.8.0 (RDKit 2025.03.6, blunt_ends A:58=2, A:447=0)",
+    "bytes": 296720,
+    "sha256": "da5d094d26ad341cb19594da049b28bf939d252c43226d6b12cfb04fd03ece32",
+    "sha256_prefix16": "da5d094d26ad341c"
+  }
+}
