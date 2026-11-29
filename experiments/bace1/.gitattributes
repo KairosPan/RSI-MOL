@@ -1,0 +1,7 @@
+# Windows admission and the Linux judge compare these files by byte-level SHA-256.
+*.py text eol=lf
+*.sbatch text eol=lf
+judge/environment-lock-b200-mig90.json text eol=lf
+protocol-stratified-r02.md text eol=lf
+r02-rsi-arm.md text eol=lf
+r02-direct-formal.md text eol=lf
