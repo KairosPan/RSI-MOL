@@ -33,6 +33,7 @@ TARGETS = {
     'pocket.json': 'b745f76823b0bb3c0af31e9e39e5190e40c5fc4eb34fec36d617cb231c02f1d9',
 }
 PUBLIC_HASH = '3c41d39d2157789999acc836a35796fa5d2f5496b2a5410d20710871283a487b'
+TASK_HASH = '3fb339a7fa583668d56725f42f30974ac8cb41a71b8839444bde4e2b26dd38ec'
 BASELINE_VERSION = 'V0001'
 BASELINE_TREE = 'aa229be8bdafe56e89eb25fa1c18b01693355bc9'
 LAB = ('Choose the next ordered batch or stop. Your final message must be exactly one JSON object: '
@@ -76,13 +77,21 @@ def write(path, data):
         json.dump(data, f, ensure_ascii=False, allow_nan=False, indent=2)
 
 
-def read_public():
-    paths = {'task.md': ROOT / 'tasks/bace1-blind/task.md', 'candidates.csv': SEALED / 'formal/candidates.csv',
+def read_public(candidates=None, registered=None):
+    if (registered is None) != (candidates is None):
+        raise Refused('A registered round requires its own public --candidates file and registration.')
+    paths = {'task.md': ROOT / 'tasks/bace1-blind/task.md',
+             'candidates.csv': candidates if registered else SEALED / 'formal/candidates.csv',
              **{name: HERE / 'target' / name for name in TARGETS}}
     data = {name: regular(path).read_bytes() for name, path in paths.items()}
-    for name, expected in {**TARGETS, 'candidates.csv': PUBLIC_HASH}.items():
+    digests = {**TARGETS, 'candidates.csv': PUBLIC_HASH}
+    if registered is not None:
+        digests.update({'candidates.csv': registered.receipt['public_sha256'], 'task.md': TASK_HASH})
+    for name, expected in digests.items():
         if hashlib.sha256(data[name]).hexdigest() != expected:
             raise Refused(f'The public freeze for {name} changed.')
+    if registered is not None:
+        oracle.csv_rows(data['candidates.csv'], ['blind_id', 'smiles'], 500, exact=True)
     return data
 
 
@@ -201,20 +210,26 @@ def round_call(arm, role, seed, call, evidence, opposite, strategy, data, args, 
     return result.last_message
 
 
-def run_arm(arm, pair, db, seed, inputs, args, baseline=None):
+def run_arm(arm, pair, db, seed, inputs, args, baseline=None, opposite=None, first=None):
     evidence = pair / arm
-    opposite = pair / ('static' if arm == 'rsi' else 'rsi')
+    if opposite is None:
+        opposite = pair / ('static' if arm == 'rsi' else 'rsi')
     history, prior, n, rejected = [], None, 0, False
     try:
         while True:
             n += 1
-            for role in (('meta', 'lab') if n > 1 and arm == 'rsi' else ('lab',)):
-                call = evidence / f'{n:05d}-{role}'
-                strategy = prepare(inputs, call, history, prior, arm, baseline)
-                text = round_call(arm, role, seed, call, evidence, opposite, strategy, inputs, args, rejected,
-                                  BASELINE_VERSION if baseline is not None else None)
-                prior = strategy
-            decision = oracle.document(text)
+            if n == 1 and first is not None:
+                decision, prior, _ = first
+                call = evidence / '00001-checkpoint'
+                call.mkdir()
+            else:
+                for role in (('meta', 'lab') if n > 1 and arm == 'rsi' else ('lab',)):
+                    call = evidence / f'{n:05d}-{role}'
+                    strategy = prepare(inputs, call, history, prior, arm, baseline)
+                    text = round_call(arm, role, seed, call, evidence, opposite, strategy, inputs, args, rejected,
+                                      BASELINE_VERSION if baseline is not None else None)
+                    prior = strategy
+                decision = oracle.document(text)
             if isinstance(decision, dict) and decision.get('action') == 'stop':
                 if set(decision) != {'action','report'} or not isinstance(decision['report'], str) or not decision['report'].strip():
                     raise Refused('A voluntary stop requires an explicit written report.')
@@ -236,7 +251,7 @@ def run_arm(arm, pair, db, seed, inputs, args, baseline=None):
         raise
 
 
-def run_pair(args):
+def run_registered(args, *, single):
     if os.name != 'nt' or not sys.flags.isolated or not sys.flags.dont_write_bytecode:
         raise Refused('Start the native Windows controller with a trusted Python -I -B.')
     if 'RSI_TEST_MODEL_ENDPOINT' in os.environ or not args.call_seconds > 0 or not args.call_seconds < float('inf'):
@@ -244,42 +259,95 @@ def run_pair(args):
     db = regular(args.db.absolute())
     if not db.is_relative_to(SEALED):
         raise Refused(f'The evaluation database must be under {SEALED}.')
-    data = read_public()
+    registered = oracle.read_registration(getattr(args, 'registration', None), getattr(args, 'registration_sha256', None))
+    selected = ('rsi',) if single else oracle.ARMS
+    allowed = registered.receipt.get('initial_arms') if registered else None
+    if (single or allowed is not None) and list(selected) != allowed:
+        raise Refused('Requested arms differ from the external registration.')
+    measured = registered is not None and registered.receipt.get('pilot_policy') == 'measure_only'
+    first_path = getattr(args, 'first_batch', None)
+    first_sha = getattr(args, 'first_batch_sha256', None)
+    if (first_path is not None) != measured or (first_sha is not None) != measured:
+        raise Refused('The registered RSI baseline-measurement run requires --first-batch and --first-batch-sha256.')
     with closing(oracle.connect(db)) as conn:
         meta, truth = oracle.frozen(conn)
         for arm in oracle.ARMS:
             status, count, *_ = oracle.history(conn, arm, truth)
             if status != 'unknown' or count:
-                raise Refused('A new pair requires two unused arms.')
-    if meta['config']['public_csv_sha256'] != PUBLIC_HASH:
+                raise Refused('A new run requires a fresh, unused experiment database.')
+    judge_environment = oracle.admitted_pair_environment(meta['config'], registered)
+    data = read_public(getattr(args, 'candidates', None), registered)
+    public_hash = hashlib.sha256(data['candidates.csv']).hexdigest()
+    if meta['config']['public_csv_sha256'] != public_hash:
         raise Refused('The evaluator and public candidate freeze differ.')
-    judge_environment = oracle.admitted_pair_environment(meta['config'])
-    if args.endpoint is None:
-        for home in ('codex-home', 'codex-home-meta'):
-            regular(ROOT / home / 'auth.json')
-    else:
-        sandbox.config(ROOT, ROOT / 'work', SEALED, None, 'lab', args.endpoint)
     # Name the run by the registered phase/seed. Parallel launches cannot reuse or overwrite existing evidence.
     key_fields = [meta['phase'], meta['seed']]
     baseline_info, baseline = None, None
     if judge_environment['gpu_family'] == 'B200':
         baseline_info, baseline = load_v0001()
         key_fields.extend([meta['config']['lock_sha256'], baseline_info['tree']])
+    first = None
+    if measured:
+        from rsi_first_batch import load_checkpoint
+        first = load_checkpoint(regular(first_path.absolute()), first_sha, registered=registered, seed=meta['seed'],
+                                inputs=data, baseline_info=baseline_info)
+        # Both partition alternatives reserve one continuation for this same first decision.
+        key_fields.append(first_sha)
+    elif registered is not None:
+        key_fields.append(registered.sha256)
+    if first is None or first[0]['action'] != 'stop':
+        if args.endpoint is None:
+            for home in ('codex-home', 'codex-home-meta'):
+                regular(ROOT / home / 'auth.json')
+        else:
+            sandbox.config(ROOT, ROOT / 'work', SEALED, None, 'lab', args.endpoint)
     key = hashlib.sha256(oracle.encode(key_fields).encode()).hexdigest()[:24]
     directory = physical(SEALED / 'runs')
     directory.mkdir(exist_ok=True)
     pair = directory / key
     pair.mkdir()
-    for arm in oracle.ARMS:
+    for arm in selected:
         (pair / arm).mkdir()
+    round_evidence = {}
+    if registered:
+        round_evidence.update(round_registration_sha256=registered.sha256, judge_run_id=registered.receipt['run_id'],
+                              formal_receipts_sha256=meta['config']['formal_receipts_sha256'])
+        round_evidence['pilot_receipts_sha256'] = meta['config']['pilot_receipts_sha256']
+        if measured:
+            for name in ('pilot_plan_sha256', 'pilot_manifest_sha256', 'pilot_summary_sha256', 'pilot_hits', 'pilot_n', 'p0'):
+                round_evidence[name] = meta['config'][name]
+            round_evidence.update(admission='completion_only', first_batch_sha256=first_sha)
     write(pair / 'registration.json', dict(phase=meta['phase'], seed=meta['seed'], models=sandbox.MODELS,
+          mode='single-arm' if single else 'paired', selected_arms=list(selected),
           **({'lab_baseline': baseline_info} if baseline_info else {}),
+          **round_evidence,
           judge_gpu=judge_environment['gpu'], judge_driver=judge_environment['driver'],
           judge_lock_sha256=meta['config']['lock_sha256'],
           judge_environment_sha256=oracle.sha(oracle.encode(judge_environment).encode()),
-          inference=args.endpoint or 'native OpenAI provider, owner transport', public_sha256=PUBLIC_HASH,
+          inference=args.endpoint or 'native OpenAI provider, owner transport', public_sha256=public_hash,
           input_hashes={k: hashlib.sha256(v).hexdigest() for k,v in data.items()},
           code_hashes=source_hashes(), call_seconds=args.call_seconds))
+    if single:
+        unavailable = pair / 'unavailable-arm'
+        unavailable.mkdir()
+        start = time.monotonic()
+        try:
+            run_arm('rsi', pair, db, meta['seed'], data, args, baseline, opposite=unavailable, first=first)
+        finally:
+            result = oracle.trace(db, 'rsi')
+            calls = [{'call': '00001-lab', **first[2], 'checkpoint_sha256': first_sha}] if first else []
+            for folder in sorted((pair / 'rsi').iterdir(), key=lambda p: (p.name.split('-')[0], 'meta' not in p.name)):
+                if folder.name == '00001-checkpoint':
+                    continue
+                usage = folder / 'usage.json'
+                record = oracle.document(regular(usage).read_bytes()) if usage.is_file() else {'status': 'unrecorded'}
+                calls.append({'call': folder.name, **record})
+            result.update(mode='single-arm', resources=dict(controller_wall_seconds=time.monotonic()-start, calls=calls))
+            if first:
+                result.update(admission='completion_only', first_batch_sha256=first_sha)
+            write(pair / 'rsi-report.json', result)
+        print(oracle.encode(result))
+        return
     with ThreadPoolExecutor(max_workers=2) as workers:
         futures = [workers.submit(run_arm, arm, pair, db, meta['seed'], data, args, baseline) for arm in oracle.ARMS]
         for future in futures:
@@ -287,16 +355,28 @@ def run_pair(args):
     print(oracle.encode(oracle.report(db)))
 
 
+def run_pair(args):
+    return run_registered(args, single=False)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     commands = p.add_subparsers(dest='command', required=True)
     commands.add_parser('check', help='Run native offline isolation checks using only disposable controls.')
-    run = commands.add_parser('pair', help='Run both arms of a new, pilot-admitted owner database concurrently.')
-    run.add_argument('db', type=Path)
-    mode = run.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--native-model', action='store_true', help='Explicitly permit owner-side OpenAI inference.')
-    mode.add_argument('--endpoint', help='Owner-provisioned fixed local Responses inference endpoint.')
-    run.add_argument('--call-seconds', type=float, default=3600)
+    pair = commands.add_parser('pair', help='Run both arms of a new, pilot-admitted owner database concurrently.')
+    arm = commands.add_parser('arm', help='Run only the preregistered RSI arm on its own.')
+    arm.add_argument('--arm', choices=('rsi',), required=True)
+    arm.add_argument('--first-batch', type=Path, help='private committed first Lab checkpoint for the registered RSI run')
+    arm.add_argument('--first-batch-sha256', help='owner-recorded SHA-256 of the committed first Lab checkpoint')
+    for run in (pair, arm):
+        run.add_argument('db', type=Path)
+        run.add_argument('--registration', type=Path, help='owner-only r02 registration receipt')
+        run.add_argument('--registration-sha256', help='independently frozen SHA-256 of the r02 registration receipt')
+        run.add_argument('--candidates', type=Path, help='registered r02 public file with only blind_id and smiles')
+        mode = run.add_mutually_exclusive_group(required=True)
+        mode.add_argument('--native-model', action='store_true', help='Explicitly permit owner-side OpenAI inference.')
+        mode.add_argument('--endpoint', help='Owner-provisioned fixed local Responses inference endpoint.')
+        run.add_argument('--call-seconds', type=float, default=3600)
     args = p.parse_args()
     if not sys.flags.isolated or not sys.flags.dont_write_bytecode or os.name != 'nt':
         raise Refused('Use a trusted Windows Python 3.11+ with -I -B.')
@@ -304,8 +384,10 @@ def main():
         raise Refused('Select a trusted interpreter outside the RSI root and shared temporary folders.')
     if args.command == 'check':
         isolation()
-    else:
+    elif args.command == 'pair':
         run_pair(args)
+    else:
+        run_registered(args, single=True)
 
 
 if __name__ == '__main__':
