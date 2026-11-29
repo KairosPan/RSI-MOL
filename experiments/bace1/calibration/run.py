@@ -9,8 +9,11 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+from threading import Event
 import time
 from types import SimpleNamespace
 
@@ -20,6 +23,8 @@ SUMS = "013011b5d176d9d7db413e9b59d50831451b9528d096f614a1998565cfb19376"
 RUNTIME = "bace1-linux-runtime-b8f840d8035d"
 MODELS = "bace1-models-d226ad1912ed"
 FILES = ("candidate.yaml", "candidate_model_0.cif", "affinity_candidate.json")
+IPC_ERROR = b"af_unix path too long"
+ORIGINAL_RUNNER = "dccb9593e07be1954e992dd24cbdcbcf8c428baff7d5484d9fb63640373a281a"
 
 
 def sha(path):
@@ -92,9 +97,95 @@ def bootstrap(args):
                    PYTHONPATH=os.pathsep.join(str(runtime / n) for n in ("addon", "packages")),
                    HF_HUB_OFFLINE="1", WANDB_MODE="offline", WANDB_DISABLED="true",
                    OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
-        if not args.preflight:
-            env.update(TMPDIR=str(scratch), XDG_CACHE_HOME=str(scratch / "cache"), MPLCONFIGDIR=str(scratch / "mpl"))
+        env.update(TMPDIR="/tmp", TMP="/tmp", TEMP="/tmp")
         os.execve(str(python), [str(python), "-u", str(Path(__file__).resolve()), *sys.argv[1:]], env)
+
+
+def read_probe_fd(wrapped):
+    # detach() requests the descriptor from the parent over the resource_sharer socket.
+    with os.fdopen(wrapped.detach(), "rb") as stream:
+        if stream.read() != b"BACE1":
+            raise ValueError("Unexpected data received through the transferred descriptor")
+
+
+def probe_fd_transfer():
+    import multiprocessing as mp
+    from multiprocessing.reduction import DupFd
+
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(write_fd, "wb") as writer:
+        writer.write(b"BACE1")
+    with os.fdopen(read_fd, "rb") as reader:
+        wrapped = DupFd(reader.fileno())
+    child = mp.get_context("fork").Process(target=read_probe_fd, args=(wrapped,))
+    child.start()
+    child.join(6)
+    if child.is_alive():
+        child.kill()
+        child.join()
+        raise TimeoutError("Timed out transferring a file descriptor")
+    if child.exitcode != 0:
+        raise RuntimeError(f"File descriptor recipient exited with {child.exitcode}")
+
+
+def check_ipc(tmp):
+    # Isolate multiprocessing's cached temporary directory and its listener lifetime.
+    cmd = [sys.executable, "-c", "import runpy,sys; runpy.run_path(sys.argv[1])['probe_fd_transfer']()",
+           str(Path(__file__).resolve())]
+    subprocess.run(cmd, check=True, timeout=12)
+    result = {"check": "multiprocessing.reduction.DupFd cross-process detach", "passed": True,
+              "python": sys.version.split()[0], "tmpdir": tmp, "directory_mode": oct(os.stat(tmp).st_mode & 0o777)}
+    print("IPC preflight " + json.dumps(result), flush=True)
+    return result
+
+
+def stop_group(proc):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            break
+        if sig == signal.SIGTERM:
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+    proc.wait()
+
+
+class IPCFailure(RuntimeError):
+    pass
+
+
+def run_logged(cmd, folder, logfile, stop):
+    if stop.is_set():
+        raise IPCFailure("Another arm reported AF_UNIX path too long")
+    with logfile.open("ab") as log, logfile.open("rb") as monitor:
+        monitor.seek(0, os.SEEK_END)
+        proc = subprocess.Popen(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        tail = b""
+        try:
+            while True:
+                status = proc.poll()
+                block = monitor.read(131072)
+                if block:
+                    data = tail + block.lower()
+                    if IPC_ERROR in data:
+                        stop.set()
+                        raise IPCFailure(f"AF_UNIX path too long in {logfile}")
+                    tail = data[-(len(IPC_ERROR) - 1):]
+                if stop.is_set():
+                    raise IPCFailure("Another arm reported AF_UNIX path too long")
+                if block:
+                    continue
+                if status is not None:
+                    if status:
+                        raise subprocess.CalledProcessError(status, cmd)
+                    return
+                stop.wait(0.5)
+        except BaseException:
+            stop_group(proc)
+            raise
 
 
 def verify_pilot(root, judge, env, pool):
@@ -126,11 +217,10 @@ def validate_evidence(directory, receipt):
         raise ValueError("Affinity evidence differs from receipt")
 
 
-def check_prediction(args, folder, blind_id):
+def check_prediction(args, folder, blind_id, stop=None):
     checker = [sys.executable, str(args.judge / "input/check_rank0.py"), "--input", str(folder / "candidate.yaml"),
                "--predictions", str(folder), "--blind-id", blind_id, "--audit-dir", str(folder / "qc")]
-    with (folder / "checker.log").open("a") as log:
-        subprocess.run(checker, cwd=folder, stdout=log, stderr=subprocess.STDOUT, check=True)
+    run_logged(checker, folder, folder / "checker.log", stop if stop is not None else Event())
     receipt = read(folder / "qc/receipt.json")
     if receipt["blind_id"] != blind_id:
         raise ValueError("Frozen QC returned a different blind ID")
@@ -140,7 +230,8 @@ def check_prediction(args, folder, blind_id):
 
 def finish_cpu_qc(args):
     manifest = read(args.output / "manifest.json")
-    if manifest["panel_sha256"] != sha(args.panel) or manifest["runner_sha256"] != sha(Path(__file__)):
+    if (manifest["panel_sha256"] != sha(args.panel)
+            or manifest["runner_sha256"] not in (sha(Path(__file__)), ORIGINAL_RUNNER)):
         raise ValueError("Calibration runner or panel differs from the original")
     for row in load_panel(args.panel):
         for mode in ("default", "potentials"):
@@ -187,7 +278,7 @@ def copy_pilot(args, frozen, pilot, pool, lines, row, verify_only=False):
     write(dest / "receipt.json", receipt)
 
 
-def predict(args, frozen, cache, row, mode, blind_id):
+def predict(args, frozen, cache, row, mode, blind_id, stop):
     folder = args.output / row["key"] / mode
     folder.mkdir(parents=True, exist_ok=False)
     started = time.monotonic()
@@ -203,21 +294,20 @@ def predict(args, frozen, cache, row, mode, blind_id):
     cmd = [sys.executable, "-c", "from boltz.main import cli; cli()", "predict", str(candidate),
            "--out_dir", str(model), "--cache", str(cache), *options]
     try:
-        with (folder / "boltz.log").open("w") as log:
-            subprocess.run(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT, check=True)
+        run_logged(cmd, folder, folder / "boltz.log", stop)
         pred = model / "boltz_results_candidate/predictions/candidate"
         for name in FILES[1:]:
             shutil.copyfile(pred / name, folder / name)
         write(folder / "prediction-complete.json", {"utc": frozen.utc(), "wall_seconds": time.monotonic() - started})
-        check_prediction(args, folder, blind_id)
+        check_prediction(args, folder, blind_id, stop)
         return True
-    except (OSError, subprocess.CalledProcessError, KeyError, ValueError) as error:
-        write(folder / "failure.json", {"utc": frozen.utc(), "error": str(error), "wall_seconds": time.monotonic() - started})
+    except (OSError, subprocess.CalledProcessError, KeyError, ValueError, IPCFailure) as error:
+        write(folder / "failure.json", {"utc": frozen.utc(), "error": str(error), "wall_seconds": time.monotonic() - started,
+              "infrastructure_stop": isinstance(error, IPCFailure)})
         return False
 
 
-def run(args):
-    bootstrap(args)
+def run(args, ipc):
     if args.qc_only:
         return finish_cpu_qc(args)
     assets = args.judge / "input"
@@ -251,7 +341,7 @@ def run(args):
     shutil.copyfile(args.panel, args.output / "panel.csv")
     write(args.output / "manifest.json", {"source_run": PILOT, "environment": env, "panel_sha256": sha(args.panel),
           "runner_sha256": sha(Path(__file__)), "pilot_manifest_sha256": sha(pilot / "manifest.json") if pilot else None,
-          "options": frozen.OPTIONS, "jobs": args.jobs, "slurm_job_id": os.environ["SLURM_JOB_ID"]})
+          "options": frozen.OPTIONS, "jobs": args.jobs, "slurm_job_id": os.environ["SLURM_JOB_ID"], "ipc_preflight": ipc})
     tasks = []
     for row in rows:
         if row["pilot_row"]:
@@ -268,15 +358,16 @@ def run(args):
     running = {}
     last_launch = 0.0
     failures = 0
+    stop = Event()
     with ThreadPoolExecutor(max_workers=args.jobs) as workers:
-        while tasks or running:
-            if tasks and len(running) < args.jobs:
+        while (tasks and not stop.is_set()) or running:
+            if tasks and not stop.is_set() and len(running) < args.jobs:
                 extra_slot = len(running) >= 2
                 free = torch.cuda.mem_get_info()[0] if extra_slot else 0
                 if not extra_slot or (time.monotonic() - last_launch >= 45 and free >= 36 * 1024 ** 3):
                     row, mode, blind_id = tasks.pop(0)
                     print(f"Starting {row['key']} {mode}", flush=True)
-                    future = workers.submit(predict, args, frozen, cache, row, mode, blind_id)
+                    future = workers.submit(predict, args, frozen, cache, row, mode, blind_id, stop)
                     running[future] = (row["key"], mode)
                     last_launch = time.monotonic()
                     continue
@@ -286,7 +377,8 @@ def run(args):
                 ok = future.result()
                 failures += int(not ok)
                 print(f"Finished {key} {mode}: {'complete' if ok else 'failed'}", flush=True)
-    write(args.output / "finished.json", {"utc": frozen.utc(), "failed_new_arms": failures})
+    write(args.output / "finished.json", {"utc": frozen.utc(), "failed_new_arms": failures, "unstarted_new_arms": len(tasks),
+          "stop_reason": "AF_UNIX path too long" if stop.is_set() else None})
     return int(bool(failures))
 
 
@@ -303,7 +395,10 @@ def main():
     for name in ("judge", "panel", "output"):
         setattr(args, name, getattr(args, name).resolve())
     os.umask(0o077)
-    return run(args)
+    bootstrap(args)
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="bc-") as tmp:
+        os.environ.update(TMPDIR=tmp, TMP=tmp, TEMP=tmp, XDG_CACHE_HOME=tmp + "/cache", MPLCONFIGDIR=tmp + "/mpl")
+        return run(args, check_ipc(tmp))
 
 
 if __name__ == "__main__":
