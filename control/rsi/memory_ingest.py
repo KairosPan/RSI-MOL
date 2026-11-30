@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 import hashlib
 import json
+import math
 import re
 import time
 
@@ -83,6 +84,60 @@ def _passage(row, original):
     extra = {key: _string(meta, key, 4096, optional=True) for key in ('paper_ref', 'source_id', 'provider', 'source_url')}
     extra.update(address, content_scope=_string(row, 'content_scope'), derived_from=parent)
     key = [body[name] for name in ('source_sha256', 'parser_version', 'locator')]
+    return key, body, extra
+
+
+def _opt_float(row, field):
+    value = row.get(field)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f'invalid {field}')
+    return float(value)
+
+
+def _screening_receipt(row, data):
+    target = _string(data, 'target', 256)
+    oracle = _string(data, 'oracle', 256)
+    pool_sha = _string(data, 'pool_sha256', 64)
+    if not ledger.DIGEST.fullmatch(pool_sha):
+        raise ValueError('invalid pool_sha256')
+    task_id = _string(data, 'task_id', 128)
+    blind_id = _string(row, 'blind_id', 128)
+    smiles = _string(row, 'smiles', 4096)
+    status = _string(row, 'status', 64)
+    if status not in ('ok', 'structure_warning', 'technical_failure'):
+        raise ValueError('invalid screening status')
+    hit = row.get('hit')
+    if not isinstance(hit, bool):
+        raise ValueError('invalid hit flag')
+    val = _opt_float(row, 'affinity_pred_value')
+    prob = _opt_float(row, 'affinity_probability_binary')
+    q = _opt_float(row, 'q')
+    query_index = row.get('query_index')
+    if type(query_index) is not int or query_index < 1:
+        raise ValueError('invalid query_index')
+    cached = row.get('cached', False)
+    if not isinstance(cached, bool):
+        raise ValueError('invalid cached flag')
+    q_text = f'{q:.3f}' if q is not None else 'na'
+    p_text = f'{prob:.3f}' if prob is not None else 'na'
+    body = {
+        'type': 'screening_receipt',
+        'target': target,
+        'oracle': oracle,
+        'pool_sha256': pool_sha,
+        'blind_id': blind_id,
+        'smiles': smiles,
+        'affinity_pred_value': val,
+        'affinity_probability_binary': prob,
+        'q': q,
+        'status': status,
+        'hit': hit,
+        'summary': f'{target} {oracle} {blind_id} status={status} hit={"yes" if hit else "no"} q={q_text} p={p_text}',
+    }
+    extra = {'query_index': query_index, 'cached': cached, 'task_id': task_id}
+    key = ['screening_receipt', target, oracle, pool_sha, blind_id]
     return key, body, extra
 
 
@@ -179,7 +234,8 @@ class _Registration:
         self.call = call
         self.state = state
         self.deadline = time.monotonic() + TIME_LIMIT
-        self.source = service_source(layout, call)
+        self.source = service_source(layout, call, 'literature')
+        self.screening_source = service_source(layout, call, 'screening')
         self.rows = []
         self.withdrawn = {(e['id'], e['revision']) for e in state.owner_events if e['type'] == 'withdrawn'}
         self.latest = {}  # Includes withdrawals, for monotonic revision numbers and ownership.
@@ -259,8 +315,9 @@ class _Registration:
         current = defaultdict(list)
         calls = native_calls(self.layout, self.call, self.reject, self.deadline, pending)
         for at, thread, role, tool, args, rec, native_id in calls:
+            service_info = self.screening_source if tool == 'query_oracle' else self.source
             base = {'run': self.call['id'], 'task': self.call['task'], 'version': self.call.get('version_before'),
-                    'thread': thread, 'role': role, 'at': at, 'tool': tool, 'invocation_id': rec['invocation_id'], 'service': self.source}
+                    'thread': thread, 'role': role, 'at': at, 'tool': tool, 'invocation_id': rec['invocation_id'], 'service': service_info}
             data = rec['data']
             if tool in ('find_passages', 'read_document'):
                 rows = data.get('passages')
@@ -268,6 +325,8 @@ class _Registration:
                 rows = [data]
             elif tool == 'get_paper':
                 rows = [data.get('paper')]
+            elif tool == 'query_oracle':
+                rows = data.get('receipts')
             else:
                 rows = data.get('papers')
             if not isinstance(rows, list):
@@ -283,6 +342,8 @@ class _Registration:
                         result = _passage(row, self.original)
                     elif tool == 'acquire_fulltext':
                         result = _acquisition(base['run'], args, rec, self.original)
+                    elif tool == 'query_oracle':
+                        result = _screening_receipt(row, data)
                     else:
                         result = _paper(row)
                     signature = ledger.digest(result)

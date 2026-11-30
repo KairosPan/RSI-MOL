@@ -222,7 +222,7 @@ def native_codex(layout: Layout) -> str:
 
 
 def _local_server(layout: Layout, workspace: Path, profile: str, name: str, server: dict, codex: str,
-                  permissions: dict, *, proposals: bool = False) -> dict:
+                  permissions: dict, *, proposals: bool = False, task_id: str | None = None) -> dict:
     """A local tool server started through `codex sandbox` under the run's profile, or its _net variant when the
     server has network. Workspace paths in its command and arguments become absolute paths in this workspace.
     (load_settings has already left out a server whose paths leave the workspace.)
@@ -246,6 +246,18 @@ def _local_server(layout: Layout, workspace: Path, profile: str, name: str, serv
         rules.pop(str(layout.library), None)
         if proposals:
             rules[str(workspace / '.tmp' / proposal_files.DIRECTORY)] = 'write'
+    elif name == 'screening':
+        permissions = copy.deepcopy(permissions)
+        rules = permissions[profile]['filesystem']
+        rules[str(workspace)] = 'read'
+        rules[str(layout.env)] = 'read'
+        rules.pop(str(layout.library), None)
+        state_dir = workspace / '.tmp' / 'screening-state'
+        rules[str(state_dir)] = 'write'
+        if task_id:
+            oracle_dir = layout.sealed / 'screening' / task_id
+            if (oracle_dir / 'oracle.json').is_file():
+                rules[str(oracle_dir)] = 'read'
     elif name == 'literature':
         # Poppler and Python only read env/. Keep this change private to the wrapper; the Lab can still install
         # packages. Trial's shared library is already read-only.
@@ -283,6 +295,18 @@ def _local_server(layout: Layout, workspace: Path, profile: str, name: str, serv
             env[proposal_files.ENABLE_ENV] = '1'
         else:
             in_sandbox.append(proposal_files.ENABLE_ENV + '=1')
+    if name == 'screening':
+        state_file = str(workspace / '.tmp' / 'screening-state' / 'state.json')
+        oracle_file = (str(layout.sealed / 'screening' / task_id / 'oracle.json')
+                       if task_id and (layout.sealed / 'screening' / task_id / 'oracle.json').is_file() else '')
+        if os.name == 'nt':
+            env['RSI_SCREENING_STATE'] = state_file
+            if oracle_file:
+                env['RSI_SCREENING_ORACLE'] = oracle_file
+        else:
+            in_sandbox.append('RSI_SCREENING_STATE=' + state_file)
+            if oracle_file:
+                in_sandbox.append('RSI_SCREENING_ORACLE=' + oracle_file)
     if name == 'literature' and os.name != 'nt':
         # macOS's CA bundle is readable under :minimal. Homebrew OpenSSL's default certificate folder is not.
         in_sandbox.append('SSL_CERT_FILE=/etc/ssl/cert.pem')
@@ -394,8 +418,8 @@ def _server_problems(envelope: dict, settings: Settings, resolve) -> dict[str, l
     out = {}
     for name in sorted(settings.tool_servers):
         server = settings.tool_servers[name]
-        if name == 'memory' and ('url' in server or server.get('network')):
-            out[name] = [f'{SETTINGS}: the memory tool server must be a local server with network off']
+        if name in ('memory', 'screening') and ('url' in server or server.get('network')):
+            out[name] = [f'{SETTINGS}: the {name} tool server must be a local server with network off']
             continue
         if 'url' not in server:
             continue
@@ -445,7 +469,8 @@ def tool_server_problems(envelope: dict, settings: Settings, *, resolve=socket.g
 
 
 def lab_config(layout: Layout, envelope: dict, settings: Settings, *, trial: bool, interactive: bool = False,
-               resolve=socket.getaddrinfo, codex: str | None = None, proposals: bool = False) -> dict:
+               resolve=socket.getaddrinfo, codex: str | None = None, proposals: bool = False,
+               task_id: str | None = None) -> dict:
     """The complete Codex configuration of a Lab run in work/ (trial=False) or trial/ (trial=True).
 
     Disabled ids missing from the envelope are added to settings.problems (once each) and ignored. Tool servers
@@ -487,7 +512,7 @@ def lab_config(layout: Layout, envelope: dict, settings: Settings, *, trial: boo
     permissions = profiles(layout, envelope)
     servers = {name: dict(server) if 'url' in server
                else _local_server(layout, workspace, base, name, server, codex, permissions,
-                                  proposals=proposals and not (trial or interactive))
+                                  proposals=proposals and not (trial or interactive), task_id=task_id)
                for name, server in kept.items()}
     config.update({
         'features': features,

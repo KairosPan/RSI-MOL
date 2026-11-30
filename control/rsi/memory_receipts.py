@@ -17,6 +17,7 @@ from rsi.versions import VersionStore
 from rsi.workspace import open_folder
 
 TOOLS = {'read_document', 'find_passages', 'acquire_fulltext', 'get_paper', 'search_papers', 'get_citations'}
+SCREENING_TOOLS = {'query_oracle'}
 INVOCATION = re.compile(r'[0-9a-f]{32}')
 SESSION_LIMIT = 256 << 20
 CALL_BYTES = 2 << 20
@@ -65,20 +66,20 @@ def original_problem(layout, address):
     return None
 
 
-def _effective_server(call):
+def _effective_server(call, server_name='literature'):
     command = call.get('command') or []
     effective = {}
     for idx, arg in enumerate(command):
         if idx and command[idx - 1] == '-c' and isinstance(arg, str) and arg.startswith('mcp_servers='):
-            effective = tomllib.loads(arg)['mcp_servers'].get('literature', {})
+            effective = tomllib.loads(arg)['mcp_servers'].get(server_name, {})
     return effective
 
 
-def service_source(layout, call):
+def service_source(layout, call, server_name='literature'):
     """Describe the selected entry without recording environment values, bearer tokens or URL queries."""
     unknown = {'origin': 'unknown', 'changed_during_run': None}
     try:
-        server = _effective_server(call)
+        server = _effective_server(call, server_name)
         if not server:
             return unknown
         if 'url' in server:
@@ -100,7 +101,9 @@ def service_source(layout, call):
         if executable != ('codex.exe' if windows else 'codex') or args[0] != 'sandbox' or '--' not in args:
             return custom
         inner = args[args.index('--') + 1:]
-        entry = str(workspace / 'tools/literature/server.py')
+        rel_pkg = f'tools/{server_name}'
+        rel_entry = f'{rel_pkg}/server.py'
+        entry = str(workspace / rel_entry)
         if windows:
             from rsi.compose import WINDOWS_SERVER_START
             if (len(inner) != 10 or inner[1:6] != ['-I', '-S', '-B', '-c', WINDOWS_SERVER_START]
@@ -119,9 +122,9 @@ def service_source(layout, call):
         before = store.resolve(call['version_before'])
         if call.get('commit', before) != before:
             return unknown
-        if not store._out('ls-tree', before, 'tools/literature/server.py').startswith('100'):
+        if not store._out('ls-tree', before, rel_entry).startswith('100'):
             return unknown
-        stamp = store._out('log', '-1', '--format=%H%n%an%n%s', before, '--', 'tools/literature')
+        stamp = store._out('log', '-1', '--format=%H%n%an%n%s', before, '--', rel_pkg)
         commit, author, message = stamp.split('\n', 2)
         tags = store._out('tag', '--points-at', commit).splitlines()
         version = next((s for s in tags if re.fullmatch(r'V\d+', s)), None)
@@ -138,8 +141,8 @@ def service_source(layout, call):
         changed = None
         if not call.get('commit_failed', False):
             after = store.resolve(call['version_after']) if call.get('version_after') else before
-            changed = bool(store._out('diff', '--name-only', before, after, '--', 'tools/literature', 'codex/settings.toml'))
-        return {'origin': origin, 'transport': 'stdio', 'entry': 'tools/literature/server.py',
+            changed = bool(store._out('diff', '--name-only', before, after, '--', rel_pkg, 'codex/settings.toml'))
+        return {'origin': origin, 'transport': 'stdio', 'entry': rel_entry,
                 'version': version, 'commit': commit, 'changed_during_run': changed}
     except (ValueError, UnicodeError, IndexError, KeyError, TypeError, OSError, RuntimeError, subprocess.SubprocessError):
         return unknown
@@ -308,7 +311,9 @@ def native_calls(layout, call, reject, deadline, pending_proposals=None):
                                 and len(pending_proposals) < CALLS_LIMIT):
                             pending_proposals.add(pid)
                 continue
-            if item.get('server') != 'literature' or item.get('tool') not in TOOLS:
+            is_lit = item.get('server') == 'literature' and item.get('tool') in TOOLS
+            is_scr = item.get('server') == 'screening' and item.get('tool') in SCREENING_TOOLS
+            if not (is_lit or is_scr):
                 continue
             rec = _receipt(item)
             key = rec['invocation_id']

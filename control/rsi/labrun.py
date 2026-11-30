@@ -226,10 +226,11 @@ def _codex_version(layout: Layout) -> str:
 
 
 def _compose(layout: Layout, envelope: dict, settings: Settings, *, trial: bool, resolve,
-             proposals: bool = False) -> tuple[dict, list[str]]:
+             proposals: bool = False, task_id: str | None = None) -> tuple[dict, list[str]]:
     """The run's configuration, and its settings problems (load_settings', lab_config's and the URL servers')."""
     write_role_files(layout, settings, trial=trial)
-    config = lab_config(layout, envelope, settings, trial=trial, resolve=resolve, proposals=proposals)
+    config = lab_config(layout, envelope, settings, trial=trial, resolve=resolve, proposals=proposals,
+                        task_id=task_id)
     return config, list(settings.problems) + tool_server_problems(envelope, settings, resolve=resolve)
 
 
@@ -478,7 +479,7 @@ def run_task(layout: Layout, task_id: str, *, memory: str = 'live', resolve=sock
             raise Refused(f'{refused}{_restore_work(layout, records, store, root_fd, context)}') from None
         write_home_config(layout, envelope, settings, resolve=resolve)
         config, settings_problems = _compose(layout, envelope, settings, trial=False, resolve=resolve,
-                                             proposals='proposal_workspace' in fields)
+                                             proposals='proposal_workspace' in fields, task_id=task.id)
         fields = {**_common_fields(codex, settings, config, limits), 'purpose': 'task', 'cost_class': 'online',
                   'task': task.id, 'probe': None, 'round': None, 'workspace': 'work', **fields,
                   'settings_problems': settings_problems + skill_lines}
@@ -521,7 +522,8 @@ def run_trial(layout: Layout, *, commit: str, round_id: str, task_id: str | None
             snapshot = _move_in(layout, records, root_fd, staged, 'trial', context, notes,
                                 skill_lines=skill_lines, memory='trial', task_id=task_id)
         write_home_config(layout, envelope, work_settings, resolve=resolve)
-        config, settings_problems = _compose(layout, envelope, settings, trial=True, resolve=resolve)
+        config, settings_problems = _compose(layout, envelope, settings, trial=True, resolve=resolve,
+                                             task_id=task_id)
         fields = {**_common_fields(codex, settings, config, limits), 'purpose': 'trial', 'cost_class': 'meta',
                   'task': task_id, 'probe': probe, 'round': round_id, 'workspace': 'trial', 'memory': snapshot,
                   'version_before': None, 'commit': commit_id, 'tree': tree,

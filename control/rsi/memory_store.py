@@ -21,7 +21,7 @@ OWNER_ID = re.compile(r'O[0-9a-f]{64}')
 SEGMENT = re.compile(rf'([0-9]{{12,}})-({CALL_ID.pattern}|{OWNER_ID.pattern})\.jsonl')
 MAX_EVENT_BYTES = 16 << 20
 MAX_SEGMENT_BYTES = 64 << 20
-TYPES = ('passage', 'acquisition', 'paper')
+TYPES = ('passage', 'acquisition', 'paper', 'screening_receipt')
 
 
 def encode(data) -> bytes:
