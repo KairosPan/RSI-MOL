@@ -1,0 +1,14 @@
+{
+  "run_id": "20261129-v0001-mixed-r03",
+  "initial_arms": ["rsi"],
+  "budget_unique": 100,
+  "background_reused": 500,
+  "external_to_score": 100,
+  "v0001_commit": "57c671568047f7f4483bb78494a9ad79795452ae",
+  "pool_manifest_sha256": "40c764f987d233fe6b867d07ceb4448582a8efdf2c20c872344e432d840d2b28",
+  "r02_formal_receipts_sha256": "bca71876c44aa5eecb252ff84433a503f809146e3afd205cc3634bf538b8185a",
+  "controls_source_sha256": "e1d698df482fcab2c26c9ed972f0e4abf959e1e01723e838fb9187ea5b59209f",
+  "prospects_source_sha256": "0940a5940205b5622524302e20ca9bde43544559b0d7b6aed486177cf4409a01",
+  "betty_package_sha256": "dfebd3da886c7fe7e8ceaaeda9dc422d7d1726dcfc349d548be04b995bbd517e",
+  "first_decision_sha256": "f3e4cb758986d455663fa0f8312fea85b0f479284babd15eb97be946dd2c4efb"
+}
